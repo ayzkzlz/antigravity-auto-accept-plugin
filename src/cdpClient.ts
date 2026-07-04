@@ -136,21 +136,54 @@ export class CdpClient {
                                     ];
                                     
                                     targetBtn = buttons.find(b => {
-                                        // Metni alıp temizle (Örn: "Submit ↵" -> "submit")
-                                        const text = (b.textContent || '').trim().toLowerCase().replace(/↵/g, '').trim();
+                                        // Metni alıp temizle 
+                                        let text = (b.textContent || '').trim().toLowerCase();
                                         
-                                        // Tam eşleşme veya kelime başlangıcı eşleşmesi arar ("Don't allow" gibi ters eşleşmeleri önler)
-                                        return keywords.includes(text) || keywords.some(k => text.startsWith(k + ' '));
+                                        // Mac ve Windows için ortak temizleme: Tüm yeni satırları ve sekmeleri boşluğa çevir, birden fazla boşluğu tek boşluk yap.
+                                        text = text.replace(/[\\n\\r\\t↵]/g, ' ').replace(/\\s+/g, ' ').trim();
+                                        
+                                        // Tam eşleşme veya kelime başlangıcı eşleşmesi arar 
+                                        // Windows ve Mac'te kısayollar "Run Alt+Enter" veya "RunAlt+Enter" şeklinde olabilir.
+                                        return keywords.includes(text) || keywords.some(k => text.startsWith(k + ' ') || text.startsWith(k + 'alt') || text.startsWith(k + 'ctrl') || text.startsWith(k + 'cmd') || text.startsWith(k + '⌘'));
                                     });
                                 }
                                 
                                 if (targetBtn && !targetBtn.disabled) {
                                     // GÜVENLİK KONTROLÜ (Blacklist)
                                     const allowDangerous = window._allowDangerousCommands;
-                                    const commandArea = document.querySelector('textarea[aria-label="Edit permission target"]');
                                     
-                                    if (commandArea && !allowDangerous) {
-                                        const cmdText = (commandArea.value || commandArea.textContent || '').toLowerCase();
+                                    if (!allowDangerous) {
+                                        let cmdText = '';
+                                        const commandArea = document.querySelector('textarea[aria-label="Edit permission target"]');
+                                        
+                                        if (commandArea && (commandArea.value || commandArea.textContent)) {
+                                            cmdText = (commandArea.value || commandArea.textContent || '').toLowerCase();
+                                        } else {
+                                            // Fallback: IDE güncellemelerinde textarea aria-label değişirse
+                                            // Mesaj balonunun kendisini bul
+                                            let container = targetBtn.closest('.chat-message, .chat-item, .cell, .message-body');
+                                            if (!container) {
+                                                let curr = targetBtn;
+                                                for (let i = 0; i < 5; i++) { if (curr.parentElement) curr = curr.parentElement; }
+                                                container = curr;
+                                            }
+                                            
+                                            if (container) {
+                                                // 1. HTML etiketlerinin yerine boşluk koyarak metni çıkar (kelimelerin bitişmesini "runrm" önler)
+                                                let text = (container.innerHTML || '').replace(/<[^>]+>/g, ' ');
+                                                // 2. Textarea veya input içindeki textContent/innerHTML'de görünmeyen değerleri ekle
+                                                // Type hatası almamak için any kullanmıyoruz (Saf JavaScript)
+                                                const inputs = container.querySelectorAll('textarea, input, [contenteditable="true"]');
+                                                for (let i = 0; i < inputs.length; i++) {
+                                                    const input = inputs[i];
+                                                    text += ' ' + (input.value || input.innerText || input.textContent || '');
+                                                }
+                                                // 3. Fazla boşlukları ve satır atlamalarını tek boşluğa indirge
+                                                cmdText = text.replace(/[\\n\\r\\t↵]/g, ' ').replace(/\\s+/g, ' ').toLowerCase();
+                                            }
+                                            console.log("Auto-Accept Container Found:", container);
+                                            console.log("Auto-Accept cmdText parsed:", cmdText);
+                                        }
                                         
                                         const dangerousRegexes = [
                                             /(?:^|\\s)rm(?:$|\\s)/i,
@@ -164,7 +197,7 @@ export class CdpClient {
                                         
                                         const isDangerous = dangerousRegexes.some(regex => regex.test(cmdText));
                                         
-                                        if (isDangerous) {
+                                        if (isDangerous && cmdText !== '') {
                                             // Tehlikeli komut algılandı ve ayarlardan izin verilmemiş!
                                             // Tıklama yapmadan döngüden çık, insan onayını bekle.
                                             return;
